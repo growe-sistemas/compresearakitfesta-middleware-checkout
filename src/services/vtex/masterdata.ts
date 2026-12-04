@@ -87,6 +87,37 @@ export async function createDocument(
 }
 
 /**
+ * Id utilizavel do documento recem-criado, ou `null`.
+ *
+ * O `POST /documents` devolve DOIS identificadores para o mesmo documento:
+ *
+ * | campo | valor medido na conta |
+ * | --- | --- |
+ * | `DocumentId` | `ba3d7f27-8bc6-42e5-a2fb-2e61c641544d` |
+ * | `Id` | `CB-ba3d7f27-8bc6-42e5-a2fb-2e61c641544d` |
+ *
+ * So o primeiro e o `id` que fica gravado na entidade, e so ele e aceito em
+ * `PATCH /documents/{id}` ou numa busca por `_where=id=...`. O `Id`, com o
+ * acronimo na frente, nao serve para nada disso.
+ *
+ * Como `createDocument` nao garante nenhum dos dois (ambos sao opcionais no
+ * schema da resposta), quem precisa do id passa por aqui em vez de repetir
+ * `created.Id ?? created.DocumentId` — ordem que, alem de repetida em tres
+ * lugares, preferia justamente o campo inutil.
+ */
+export function createdDocumentId(
+  created: CreateDocumentResponse,
+  acronym: string,
+): string | null {
+  if (created.DocumentId !== undefined && created.DocumentId !== '') return created.DocumentId;
+  if (created.Id === undefined || created.Id === '') return null;
+
+  // Fallback: so o `Id` veio. Tira o prefixo para devolver algo utilizavel.
+  const prefix = `${acronym}-`;
+  return created.Id.startsWith(prefix) ? created.Id.slice(prefix.length) : created.Id;
+}
+
+/**
  * `PATCH /{acronym}/documents/{id}` — atualizacao parcial.
  * O Master Data responde 204 sem corpo neste endpoint.
  */

@@ -3,18 +3,20 @@ import { asyncHandler } from '../../middleware/asyncHandler.js';
 import { logger } from '../../config/logger.js';
 import { MASTERDATA_ACCEPT, vtexRequest } from '../../services/vtex/client.js';
 import { UpstreamError } from '../../services/vtex/errors.js';
+import { createDocument, createdDocumentId } from '../../services/vtex/masterdata.js';
 
 const documentListSchema = z.array(z.record(z.unknown()));
 
 /**
- * Estas duas rotas recebem entidade, condicao e campos direto do corpo da
- * requisicao e repassam para o Master Data. E um proxy generico: quem chama
- * escolhe o que ler e escrever.
+ * Estas rotas recebem entidade, condicao e campos de quem chama (corpo da
+ * requisicao, ou URL no caso do acronimo da `postDataMD`) e repassam para o
+ * Master Data. E um proxy generico: quem chama escolhe o que ler e escrever.
  *
  * ATENCAO: no VTEX IO isso ficava atras da policy do proprio VTEX IO. Aqui a
  * unica barreira e o `x-api-key`. Quem tem a chave le e escreve QUALQUER
- * entidade do Master Data da conta. Vale restringir a uma allowlist de
- * entidades quando formos melhorar.
+ * entidade do Master Data da conta — e com a `postDataMD` tambem CRIA
+ * documento nela. Vale restringir a uma allowlist de entidades quando formos
+ * melhorar; e o unico controle que faltaria aqui.
  */
 
 const getDataBody = z.object({
@@ -117,4 +119,74 @@ export const updateDataMD = asyncHandler(async (req, res) => {
 
   res.set('Cache-Control', 'public, max-age=120'); // 2 minutos, como no original
   res.status(200).json(withoutId);
+});
+
+/**
+ * Acronimo da entidade. Vai montado no path da chamada ao Master Data, por
+ * isso a allowlist de caracteres: sem ela um `..%2f` no parametro escolheria
+ * outro endpoint da API da VTEX.
+ */
+const acronymParams = z.object({
+  acronym: z
+    .string()
+    .min(1)
+    .regex(/^[A-Za-z0-9_-]+$/, 'acronym aceita so letras, numeros, _ e -'),
+});
+
+/**
+ * Campos do documento novo, crus — sem envelope `{ payload: ... }`.
+ *
+ * Na `updateDataMD` o corpo carrega tambem entidade e condicao, entao o
+ * payload precisa de um campo proprio. Aqui a entidade esta na URL e nao ha
+ * mais nada para dividir espaco com os campos, entao o corpo E o payload.
+ *
+ * Corpo vazio e barrado: criar documento sem nenhum campo e erro de quem
+ * chama, nao intencao — e o Master Data aceitaria, deixando lixo na entidade.
+ */
+const createPayload = z
+  .record(z.unknown())
+  .refine((payload) => Object.keys(payload).length > 0, 'Corpo vazio: nada a gravar');
+
+/**
+ * postDataMD (`POST /middleware/checkout/md/create/:acronym`) — o par de
+ * criacao da `updateDataMD`. **Rota nova**, nao e porte: o app VTEX IO so
+ * tinha leitura e PATCH, entao criar documento exigia ou chamar a VTEX direto
+ * do navegador (com a chave no bundle) ou um PATCH que falha em silencio
+ * quando o documento ainda nao existe.
+ *
+ * Nao faz upsert de proposito: o POST do Master Data nao conhece a condicao de
+ * busca, e procurar antes transformaria a rota em dois contratos num. Quem
+ * precisa de upsert por chave usa a `customers/birth-date` (CL) como modelo.
+ *
+ * Resposta 201:
+ *   { "success": true, "id": "abc-123", "href": "https://.../documents/abc-123" }
+ *
+ * O `id` sai do `createdDocumentId`, que resolve qual dos dois identificadores
+ * da resposta da VTEX e utilizavel — ver o porque no proprio helper.
+ */
+export const postDataMD = asyncHandler(async (req, res) => {
+  const { acronym } = acronymParams.parse(req.params);
+  const payload = createPayload.parse(req.body);
+
+  const created = await createDocument(acronym, payload);
+  const id = createdDocumentId(created, acronym);
+
+  // So os NOMES dos campos no log: o valor pode ser dado pessoal, e esta rota
+  // aceita qualquer entidade.
+  logger.info(
+    { acronym, id, fields: Object.keys(payload) },
+    'Documento CRIADO no Master Data',
+  );
+
+  if (id === null) {
+    // 201 ainda: o documento existe. Mas sem id quem chamou nao consegue
+    // atualiza-lo depois, e isso precisa aparecer.
+    logger.warn({ acronym }, 'Master Data criou documento sem devolver id');
+  }
+
+  res.status(201).json({
+    success: true,
+    id,
+    ...(created.Href !== undefined ? { href: created.Href } : {}),
+  });
 });

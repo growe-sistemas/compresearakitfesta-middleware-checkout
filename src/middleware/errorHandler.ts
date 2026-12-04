@@ -70,8 +70,12 @@ export function errorHandler(
 
   // Em producao, mascara so o que nao foi escrito para o cliente ler:
   // erro desconhecido (500 generico) e detalhe do upstream VTEX (que carrega
-  // o path interno da chamada). Mensagem de AppError nossa vai como esta.
-  const mensagemDeliberada = err instanceof AppError && !(err instanceof UpstreamError);
+  // o path interno da chamada). Mensagem de AppError nossa vai como esta —
+  // e tambem a de `UpstreamError` que marcou `clientSafeMessage`, usada
+  // quando o upstream devolve algo acionavel (ver `sintegra/client.ts`) e
+  // esconder a mensagem esconderia justamente o que resolve o problema.
+  const mensagemDeliberada =
+    err instanceof AppError && (!(err instanceof UpstreamError) || err.clientSafeMessage);
   const mascarar = env.NODE_ENV === 'production' && status >= 500 && !mensagemDeliberada;
 
   const body: ErrorBody = {

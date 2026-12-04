@@ -2,7 +2,12 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { logger } from '../config/logger.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
-import { createDocument, searchDocuments, updateDocument } from '../services/vtex/masterdata.js';
+import {
+  createDocument,
+  createdDocumentId,
+  searchDocuments,
+  updateDocument,
+} from '../services/vtex/masterdata.js';
 import { convertDate } from './checkout/masterdata.js';
 
 /**
@@ -80,7 +85,11 @@ customersRouter.post(
       ...(lastName !== undefined ? { lastName } : {}),
     });
 
-    const createdId = created.Id ?? created.DocumentId ?? null;
+    // `createdDocumentId`, nao `created.Id`: o `Id` vem prefixado com o
+    // acronimo (`CL-<uuid>`) e o ramo de UPDATE acima devolve o `id` puro da
+    // busca. Preferir o `Id` fazia a MESMA rota responder dois formatos no
+    // mesmo campo, dependendo de o cliente ja existir ou nao.
+    const createdId = createdDocumentId(created, 'CL');
 
     logger.info(
       { email, id: createdId, birthDate: isoBirthDate, operation: 'create', firstName, lastName },

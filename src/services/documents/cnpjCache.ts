@@ -2,6 +2,7 @@ import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import {
   createDocument,
+  createdDocumentId,
   searchDocuments,
   updateDocument,
 } from '../vtex/masterdata.js';
@@ -196,7 +197,8 @@ export async function saveCnpjToMasterData(cnpj: string, sources: CnpjSources): 
     }
 
     const created = await createDocument(ENTITY, { cnpj, cnpjInfo });
-    logger.info({ cnpj, documentId: created.Id ?? created.DocumentId }, 'CNPJ gravado no CB');
+    // Mesmo id que o ramo de update loga, para os dois logs serem compraveis.
+    logger.info({ cnpj, documentId: createdDocumentId(created, ENTITY) }, 'CNPJ gravado no CB');
   } catch (error) {
     logger.warn({ err: error, cnpj }, 'Falha ao gravar o CNPJ no CB; a consulta seguiu normal');
   }

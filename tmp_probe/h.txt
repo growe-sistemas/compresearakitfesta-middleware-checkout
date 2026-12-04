@@ -1,0 +1,18 @@
+HTTP/1.1 400 Bad Request
+Content-Type: application/json; charset=utf-8
+Content-Length: 143
+Connection: keep-alive
+Date: Sun, 06 Sep 2026 21:22:36 GMT
+X-VTEX-Cache-Server: ip-172-16-59-115.ec2.internal
+Access-Control-Allow-Origin: *
+Access-Control-Expose-Headers: REST-Content-Range
+X-VTEX-Janus-Router-Backend-App: md-search-v10.223.10-search-prd-097
+x-vtex-operation-id: 17cd6713-e0a1-45a7-959b-d2af3c52bd02
+x-vtex-took: 25
+X-VTEX-ApiCache-Time: 0
+X-VTEX-Cache-Status-Janus-ApiCache: MISS
+X-Cache: Error from cloudfront
+Via: 1.1 9eb2526aef5352bf4f34e2d2830c23cc.cloudfront.net (CloudFront)
+X-Amz-Cf-Pop: GRU1-P5
+X-Amz-Cf-Id: _EVxHa24DKwuqVPLZTpgfNBWC2iYnKJZ0vFbvdOyd67B5RKwJ4UxOw==
+

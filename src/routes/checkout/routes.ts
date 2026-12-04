@@ -8,7 +8,7 @@ import {
   setErpAddressIdCustomData,
 } from './customData.js';
 import { getEmployee } from './employee.js';
-import { getDataInMasterData, updateDataMD } from './genericMasterData.js';
+import { getDataInMasterData, postDataMD, updateDataMD } from './genericMasterData.js';
 import {
   getAddresState,
   getAddressPosition,
@@ -181,6 +181,16 @@ export const CHECKOUT_ROUTES: readonly CheckoutRoute[] = [
     handler: updateDataMD,
     auth: 'public',
     summary: 'Proxy de escrita do Master Data: entidade, condicao e payload vem do corpo.',
+  },
+  {
+    path: '/middleware/checkout/md/create/:acronym',
+    methods: ['POST'],
+    handler: postDataMD,
+    // `public` por simetria com as outras duas `md/*`, que o `checkout-ui`
+    // chama do navegador. E a rota mais aberta das tres: cria documento em
+    // qualquer entidade. Se alguma vez houver allowlist, comeca por ela.
+    auth: 'public',
+    summary: 'Proxy de criacao no Master Data: entidade no path, payload no corpo.',
   },
   {
     path: '/middleware/checkout/getDataSintegraRF/:cnpj',

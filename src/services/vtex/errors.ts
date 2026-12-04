@@ -31,6 +31,17 @@ export class UpstreamError extends AppError {
   readonly upstreamStatus?: number;
   /** Corpo cru devolvido (truncado), para diagnostico. */
   readonly upstreamBody?: string;
+  /**
+   * `true` quando a `message` foi escrita DE PROPOSITO para quem chama ler, e
+   * nao montada a partir do corpo do upstream.
+   *
+   * O `errorHandler` mascara 5xx de upstream em producao justamente porque a
+   * mensagem padrao desta classe e diagnostico interno ("X respondeu 502 em
+   * GET /path"). Quando o upstream diz algo acionavel e nos reescrevemos a
+   * mensagem para repassar isso, a mascara passa a esconder a unica
+   * informacao util — e este sinalizador a desliga, caso a caso.
+   */
+  readonly clientSafeMessage: boolean;
 
   constructor(
     upstream: Upstream,
@@ -40,6 +51,7 @@ export class UpstreamError extends AppError {
     options?: {
       upstreamStatus?: number;
       upstreamBody?: string;
+      clientSafeMessage?: boolean;
       details?: unknown;
       cause?: unknown;
     },
@@ -47,6 +59,7 @@ export class UpstreamError extends AppError {
     super(status, code, message, options);
     this.name = 'UpstreamError';
     this.upstream = upstream;
+    this.clientSafeMessage = options?.clientSafeMessage ?? false;
     if (options?.upstreamStatus !== undefined) this.upstreamStatus = options.upstreamStatus;
     if (options?.upstreamBody !== undefined) this.upstreamBody = options.upstreamBody;
   }

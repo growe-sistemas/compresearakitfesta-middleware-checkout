@@ -172,6 +172,7 @@ da URL, decisão pronta em vez de dado bruto). Detalhes em
 | `/middleware/checkout/custom-data/erp-address-id` | POST | `SetAddress` — `getAddressPosition` **e** a gravação, numa chamada |
 | `/middleware/checkout/custom-data/cnpj` | POST | grava **só** o `custom_cnpj_data`, sem tocar em `shippingData` |
 | `/middleware/checkout/setInfo` | POST, PUT | `/middleware/checkout/setInfo/:email/:birthDate` |
+| `/middleware/checkout/md/create/:acronym` | POST | nada — o app VTEX IO não tinha criação no Master Data |
 
 Todas públicas, todas com resposta em objeto plano.
 
@@ -253,6 +254,41 @@ fonte se saiu; `missingFiscalFields` diz exatamente o que faltou quando reprova.
 > (`ID_MICRO_EMPRESA`, `ID_MEI`, `NATUREZA_JURIDICA`) e `ID_INSCRICAO_ESTADUAL`
 > passa a chegar sempre. Tabela completa em
 > [`docs/04`, seção 2.6](docs/04-contratos-api.md#26-post-v2documentscnpjverify--implementado).
+
+#### `md/create/:acronym` — criação no Master Data
+
+```bash
+curl -X POST http://localhost:3000/middleware/checkout/md/create/CB -H 'Content-Type: application/json' -d '{"cnpj":"50972373000100","cnpjInfo":"{}"}'
+```
+
+O par de criação da `md/update`: a entidade vai no path, o corpo **é** o payload
+(sem envelope `{ payload: ... }` — na `md/update` o corpo precisa dele porque
+carrega também entidade e condição). Responde `201` com
+`{ success: true, id, href }`.
+
+O `id` é o **UUID puro** (`ba3d7f27-...`), tirado do `DocumentId`. O `Id` que a
+VTEX devolve no mesmo corpo vem com o acrônimo na frente (`CB-ba3d7f27-...`) e
+nessa forma não serve para nada: nem `md/update` nem `/documents/{id}` aceitam.
+Medido na conta.
+
+> A busca do Master Data é **eventualmente consistente**: um `md/update` por
+> `_where` disparado logo depois do `md/create` pode responder
+> `"ID não encontrado no MD"` porque o documento ainda não entrou no índice —
+> aconteceu no teste e passou na segunda tentativa. Quem cria e já precisa
+> atualizar deve usar o `id` da resposta, não procurar pela chave de novo.
+
+Não faz upsert: `md/create` cria, `md/update` atualiza o documento que a
+condição encontrar. Para upsert por chave o modelo é a
+`customers/birth-date`, que busca na CL e decide entre PATCH e POST.
+
+Corpo vazio e acrônimo fora de `[A-Za-z0-9_-]` são barrados com `400` antes de
+qualquer chamada à VTEX — o segundo porque o acrônimo é concatenado no path do
+Master Data.
+
+> ⚠️ É a mais aberta das três rotas `md/*`: pública e aceita **qualquer**
+> entidade da conta. A allowlist de entidades que o
+> [`genericMasterData.ts`](src/routes/checkout/genericMasterData.ts) já sugere
+> vale mais agora do que valia com só leitura e PATCH.
 
 ### Rotas sob `/middleware/checkout/*`
 
