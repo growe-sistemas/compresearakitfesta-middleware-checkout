@@ -7,6 +7,7 @@ import {
   setDeliveryDateCustomData,
   setErpAddressIdCustomData,
 } from './customData.js';
+import { registerEbookNatalLead } from './ebookNatal.js';
 import { getEmployee } from './employee.js';
 import { getDataInMasterData, postDataMD, updateDataMD } from './genericMasterData.js';
 import {
@@ -191,6 +192,13 @@ export const CHECKOUT_ROUTES: readonly CheckoutRoute[] = [
     // qualquer entidade. Se alguma vez houver allowlist, comeca por ela.
     auth: 'public',
     summary: 'Proxy de criacao no Master Data: entidade no path, payload no corpo.',
+  },
+  {
+    path: '/middleware/checkout/ebook-natal/lead',
+    methods: ['POST'],
+    handler: registerEbookNatalLead,
+    auth: 'public',
+    summary: 'Lead da LP E-book de Natal: evento no Marketing Cloud + documento na entidade EB.',
   },
   {
     path: '/middleware/checkout/getDataSintegraRF/:cnpj',

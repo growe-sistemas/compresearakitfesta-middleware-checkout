@@ -67,6 +67,31 @@ const envSchema = z.object({
   SEARA_COOKIE: z.string().optional(),
 
   /**
+   * Salesforce Marketing Cloud — pacote de API Server-to-Server dedicado ao
+   * site Compre Seara (API Event: entrada de jornada + Data Extension).
+   *
+   * Opcionais como as demais integracoes: sem elas a rota do formulario
+   * responde 503 SERVICE_NOT_CONFIGURED em vez de derrubar o boot.
+   *
+   * As duas base URIs sao especificas do tenant (o subdominio e o tenant id),
+   * por isso nao tem default: vem junto das credenciais no pacote de API.
+   */
+  SFMC_CLIENT_ID: z.string().min(1).optional(),
+  SFMC_CLIENT_SECRET: z.string().min(1).optional(),
+  /** Business Unit (MID). Na Seara Alimentos: 110005209. */
+  SFMC_ACCOUNT_ID: z.string().min(1).optional(),
+  SFMC_AUTH_BASE_URI: z
+    .string()
+    .url()
+    .transform((url) => url.replace(/\/+$/, ''))
+    .optional(),
+  SFMC_REST_BASE_URI: z
+    .string()
+    .url()
+    .transform((url) => url.replace(/\/+$/, ''))
+    .optional(),
+
+  /**
    * CNPJ publico (publica.cnpj.ws). No fluxo antigo era chamada DIRETO do
    * navegador do cliente; agora e uma fonte como as outras, com timeout,
    * retry e cache do lado do servidor.

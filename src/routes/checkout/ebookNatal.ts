@@ -1,0 +1,165 @@
+import { z } from 'zod';
+import { asyncHandler } from '../../middleware/asyncHandler.js';
+import { logger } from '../../config/logger.js';
+import { STORE_TIME_ZONE, parseFlexibleDate } from '../../mappers/date.js';
+import { sendSfmcEvent } from '../../services/sfmc/client.js';
+import { AppError } from '../../services/vtex/errors.js';
+import { createDocument, createdDocumentId } from '../../services/vtex/masterdata.js';
+
+/**
+ * Landing page "E-book de Natal" (compre.seara.com.br/e-book-natal).
+ *
+ * Jornada / Data Extension: API_EVENT_Kit_Festa_Compre_Seara_Dez2026.
+ * Contrato do Marketing Cloud: documento "API Event – Kit Festa Compre Seara
+ * (Dez/2026)".
+ */
+const EVENT_DEFINITION_KEY = 'APIEvent-8927d958-fa12-34af-e9a8-063522e97db4';
+
+/** Entidade do Master Data v1 onde o lead fica guardado (backup/reprocesso). */
+const MASTERDATA_ACRONYM = 'EB';
+
+const NAME_REGEX = /^[A-Za-zÀ-ÿ\s]+$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Idade em anos completos numa data ISO `YYYY-MM-DD`. */
+function ageFrom(isoDate: string, now = new Date()): number {
+  const [year, month, day] = isoDate.split('-').map(Number) as [number, number, number];
+  let age = now.getFullYear() - year;
+  const currentMonth = now.getMonth() + 1;
+  if (currentMonth < month || (currentMonth === month && now.getDate() < day)) age -= 1;
+  return age;
+}
+
+/** Data/hora atual em Brasilia: `YYYY-MM-DDTHH:MM:SS` (sem fuso, como o SFMC pede). */
+function nowInBrasilia(date = new Date()): string {
+  return new Intl.DateTimeFormat('sv-SE', {
+    timeZone: STORE_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  })
+    .format(date)
+    .replace(' ', 'T');
+}
+
+const leadBody = z.object({
+  name: z
+    .string()
+    .transform((value) => value.trim().replace(/\s+/g, ' '))
+    .pipe(z.string().min(2).max(200).regex(NAME_REGEX, 'name aceita so letras e espacos')),
+  email: z
+    .string()
+    .transform((value) => value.trim().toLowerCase())
+    .pipe(z.string().max(254).regex(EMAIL_REGEX, 'email invalido')),
+  /** Aceita mascarado `(11) 99999-9999`, so digitos, ou ja com 55. */
+  phone: z
+    .string()
+    .transform((value) => {
+      const digits = value.replace(/\D/g, '');
+      return digits.length === 13 && digits.startsWith('55') ? digits : `55${digits}`;
+    })
+    .pipe(z.string().regex(/^55\d{11}$/, 'phone precisa ter DDD + 9 digitos')),
+  /** Aceita `dd/mm/aaaa` ou `aaaa-mm-dd`; sai sempre ISO. */
+  birthDate: z
+    .string()
+    .transform((value) => parseFlexibleDate(value.trim()))
+    .refine((iso): iso is string => iso !== null, 'birthDate invalida')
+    .refine((iso) => iso !== null && ageFrom(iso) >= 18, 'idade minima de 18 anos')
+    .refine((iso) => iso !== null && ageFrom(iso) <= 120, 'birthDate invalida'),
+  acceptPolicy: z.literal(true, { errorMap: () => ({ message: 'acceptPolicy obrigatorio' }) }),
+  acceptCommunications: z.literal(true, {
+    errorMap: () => ({ message: 'acceptCommunications obrigatorio' }),
+  }),
+  /** Checkbox desmarcado vai como false, nunca omitido. */
+  optin: z.boolean().default(false),
+});
+
+/**
+ * `POST /middleware/checkout/ebook-natal/lead`
+ *
+ * Registra o lead nos dois destinos:
+ *  1. Marketing Cloud — API Event da jornada (sem retry, para nao duplicar).
+ *  2. Master Data `EB` — backup, com `sfmcSent` para reprocessar o que falhou.
+ *
+ * Basta UM destino aceitar para a resposta ser 201: o usuario ja recebe o
+ * e-book e o lead nao se perde. Os dois falhando, 502.
+ *
+ * Request:
+ *   { "name": "Maria Silva", "email": "maria@email.com",
+ *     "phone": "(11) 99999-9999", "birthDate": "20/08/1994",
+ *     "acceptPolicy": true, "acceptCommunications": true, "optin": true }
+ *
+ * Resposta 201:
+ *   { "success": true, "sfmcSent": true, "id": "ba3d7f27-..." }
+ */
+export const registerEbookNatalLead = asyncHandler(async (req, res) => {
+  const lead = leadBody.parse(req.body);
+  const birthDate = lead.birthDate as string; // garantido pelo refine
+  const createdDate = nowInBrasilia();
+
+  // 1. Marketing Cloud
+  let sfmcSent = false;
+
+  try {
+    await sendSfmcEvent({
+      ContactKey: lead.email,
+      EventDefinitionKey: EVENT_DEFINITION_KEY,
+      Data: {
+        EmailAddress: lead.email,
+        PersonName: lead.name,
+        FormattedE164PhoneNumber: lead.phone,
+        BirthDate: birthDate,
+        CreatedDate: createdDate,
+        Aceite_Politica: lead.acceptPolicy,
+        Aceite_Comunicacoes: lead.acceptCommunications,
+        Optin_Uso_Imagem: lead.optin,
+        Optin_Email: lead.optin,
+        Optin_Phone: lead.optin,
+      },
+    });
+    sfmcSent = true;
+  } catch (error) {
+    logger.error({ err: error }, 'E-book Natal: falha ao enviar evento ao Marketing Cloud');
+  }
+
+  // 2. Master Data
+  let saved = false;
+  let id: string | null = null;
+
+  try {
+    const created = await createDocument(MASTERDATA_ACRONYM, {
+      name: lead.name,
+      email: lead.email,
+      phone: lead.phone,
+      birthDate,
+      createdDate,
+      acceptPolicy: lead.acceptPolicy,
+      acceptCommunications: lead.acceptCommunications,
+      optinImage: lead.optin,
+      optinEmail: lead.optin,
+      optinPhone: lead.optin,
+      sfmcSent,
+    });
+    id = createdDocumentId(created, MASTERDATA_ACRONYM);
+    saved = true;
+  } catch (error) {
+    logger.error({ err: error }, 'E-book Natal: falha ao gravar no Master Data');
+  }
+
+  // So status, nunca o dado pessoal.
+  logger.info({ sfmcSent, saved, id }, 'E-book Natal: lead processado');
+
+  if (!sfmcSent && !saved) {
+    throw new AppError(
+      502,
+      'EBOOK_LEAD_NOT_REGISTERED',
+      'Nao foi possivel registrar o lead no Marketing Cloud nem no Master Data',
+    );
+  }
+
+  res.status(201).json({ success: true, sfmcSent, id });
+});

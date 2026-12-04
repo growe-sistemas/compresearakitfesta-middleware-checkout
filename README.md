@@ -107,6 +107,11 @@ o boot inteiro.
 | `SEARA_USER` | `getEmployee` | Usuário da autenticação XML |
 | `SEARA_KEY` | `getEmployee` | Chave da autenticação XML |
 | `SEARA_COOKIE` | `getEmployee` | Cookie exigido pelo proxy (opcional) |
+| `SFMC_AUTH_BASE_URI` | `ebook-natal/lead` | Tenant de autenticação do Marketing Cloud |
+| `SFMC_REST_BASE_URI` | `ebook-natal/lead` | Tenant REST do Marketing Cloud |
+| `SFMC_CLIENT_ID` | `ebook-natal/lead` | Client ID do pacote Server-to-Server |
+| `SFMC_CLIENT_SECRET` | `ebook-natal/lead` | Client secret do pacote Server-to-Server |
+| `SFMC_ACCOUNT_ID` | `ebook-natal/lead` | Business Unit (MID) da Seara Alimentos |
 
 > ⚠️ **Estes valores estavam hardcoded no fonte do app VTEX IO** — token da
 > Sintegra em `clients/sintegra.ts`, usuário/chave/cookie da Seara em
