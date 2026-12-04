@@ -3,7 +3,7 @@ import { asyncHandler } from '../../middleware/asyncHandler.js';
 import { logger } from '../../config/logger.js';
 import { STORE_TIME_ZONE, parseFlexibleDate } from '../../mappers/date.js';
 import { sendSfmcEvent } from '../../services/sfmc/client.js';
-import { AppError } from '../../services/vtex/errors.js';
+import { AppError, UpstreamError } from '../../services/vtex/errors.js';
 import { createDocument, createdDocumentId } from '../../services/vtex/masterdata.js';
 
 /**
@@ -17,6 +17,33 @@ const EVENT_DEFINITION_KEY = 'APIEvent-8927d958-fa12-34af-e9a8-063522e97db4';
 
 /** Entidade do Master Data v1 onde o lead fica guardado (backup/reprocesso). */
 const MASTERDATA_ACRONYM = 'EB';
+
+/** Limites dos campos de log na entidade EB (sfmcError Varchar 100, sfmcLog Text). */
+const SFMC_ERROR_MAX_CHARS = 100;
+const SFMC_LOG_MAX_CHARS = 700;
+
+/**
+ * Resume a falha do Marketing Cloud para gravar no Master Data:
+ * `code` curto e filtravel, `log` com status, mensagem e trecho da resposta.
+ * Nunca inclui o payload enviado (dado pessoal ja esta nos outros campos).
+ */
+function describeSfmcError(error: unknown): { code: string; log: string } {
+  if (error instanceof UpstreamError) {
+    const parts = [
+      error.upstreamStatus !== undefined ? String(error.upstreamStatus) : null,
+      error.message,
+      error.upstreamBody ? `resposta: ${error.upstreamBody}` : null,
+    ].filter(Boolean);
+    return { code: error.code, log: parts.join(' | ') };
+  }
+  if (error instanceof AppError) {
+    return { code: error.code, log: `${error.status} | ${error.message}` };
+  }
+  return {
+    code: 'SFMC_UNKNOWN_ERROR',
+    log: error instanceof Error ? error.message : String(error),
+  };
+}
 
 const NAME_REGEX = /^[A-Za-zÀ-ÿ\s]+$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -103,6 +130,8 @@ export const registerEbookNatalLead = asyncHandler(async (req, res) => {
 
   // 1. Marketing Cloud
   let sfmcSent = false;
+  let sfmcError: string | null = null;
+  let sfmcLog: string | null = null;
 
   try {
     await sendSfmcEvent({
@@ -123,6 +152,9 @@ export const registerEbookNatalLead = asyncHandler(async (req, res) => {
     });
     sfmcSent = true;
   } catch (error) {
+    const described = describeSfmcError(error);
+    sfmcError = described.code.slice(0, SFMC_ERROR_MAX_CHARS);
+    sfmcLog = described.log.slice(0, SFMC_LOG_MAX_CHARS);
     logger.error({ err: error }, 'E-book Natal: falha ao enviar evento ao Marketing Cloud');
   }
 
@@ -143,6 +175,8 @@ export const registerEbookNatalLead = asyncHandler(async (req, res) => {
       optinEmail: lead.optin,
       optinPhone: lead.optin,
       sfmcSent,
+      // Vazios quando o envio deu certo; preenchidos = lead a reprocessar.
+      ...(sfmcError !== null ? { sfmcError, sfmcLog } : {}),
     });
     id = createdDocumentId(created, MASTERDATA_ACRONYM);
     saved = true;
@@ -151,7 +185,7 @@ export const registerEbookNatalLead = asyncHandler(async (req, res) => {
   }
 
   // So status, nunca o dado pessoal.
-  logger.info({ sfmcSent, saved, id }, 'E-book Natal: lead processado');
+  logger.info({ sfmcSent, sfmcError, saved, id }, 'E-book Natal: lead processado');
 
   if (!sfmcSent && !saved) {
     throw new AppError(
