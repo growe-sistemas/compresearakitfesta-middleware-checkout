@@ -8,6 +8,7 @@ import {
   setErpAddressIdCustomData,
 } from './customData.js';
 import { registerEbookNatalLead } from './ebookNatal.js';
+import { registerVendasKitLead } from './vendasKit.js';
 import { getEmployee } from './employee.js';
 import { getDataInMasterData, postDataMD, updateDataMD } from './genericMasterData.js';
 import {
@@ -199,6 +200,13 @@ export const CHECKOUT_ROUTES: readonly CheckoutRoute[] = [
     handler: registerEbookNatalLead,
     auth: 'public',
     summary: 'Lead da LP E-book de Natal: evento no Marketing Cloud + documento na entidade EB.',
+  },
+  {
+    path: '/middleware/checkout/vendas-kit/lead',
+    methods: ['POST'],
+    handler: registerVendasKitLead,
+    auth: 'public',
+    summary: 'Lead da LP Vendas Kit: evento no Marketing Cloud + documento na entidade VK.',
   },
   {
     path: '/middleware/checkout/getDataSintegraRF/:cnpj',
