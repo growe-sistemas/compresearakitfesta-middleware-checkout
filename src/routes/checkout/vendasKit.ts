@@ -7,19 +7,26 @@ import { AppError, UpstreamError } from '../../services/vtex/errors.js';
 import { createDocument, createdDocumentId } from '../../services/vtex/masterdata.js';
 
 /**
- * Landing page "Vendas Kit" — mesma estrutura da LP E-book de Natal.
+ * Landing page "Vendas Kit" (formulario de interesse em Kits Festa).
  *
- * TODO: EventDefinitionKey da jornada da Vendas Kit (a Seara informa).
- * Enquanto vazia, o envio ao Marketing Cloud e pulado: o lead fica so no
- * Master Data com sfmcError=SFMC_EVENT_NOT_CONFIGURED, pronto para reprocessar.
- * NAO reutilizar a chave do E-book de Natal: o lead entraria na jornada errada.
+ * Uma request, dois destinos com payloads diferentes:
+ * - Marketing Cloud: so os campos do documento "API Event – Formulario de
+ *   Interesse Kit Festa Compre Seara" (`buildSfmcData`). Campo que nao existe
+ *   na Data Extension faz o evento falhar, por isso CPF, nascimento e os
+ *   opt-ins de email/WhatsApp NAO vao para la.
+ * - Master Data (VK): tudo o que o formulario coleta.
+ *
+ * Jornada/Data Extension: API_EVENT_Kit_Festa_Compre_Seara.
  */
-const EVENT_DEFINITION_KEY: string = '';
+const EVENT_DEFINITION_KEY: string = 'APIEvent-56944b04-9493-f097-a170-645c0b426424';
+
+/** Ate 99 kits vai a faixa 1_99 com a quantidade exata; 100+ vai 100_MAIS sem ela. */
+const EXACT_QUANTITY_MAX = 99;
 
 /** Entidade do Master Data v1 onde o lead fica guardado (backup/reprocesso). */
 const MASTERDATA_ACRONYM = 'VK';
 
-/** Limites dos campos de log na entidade EB (sfmcError Varchar 100, sfmcLog Text). */
+/** Limites dos campos de log na entidade VK (sfmcError Varchar 100, sfmcLog Text). */
 const SFMC_ERROR_MAX_CHARS = 100;
 const SFMC_LOG_MAX_CHARS = 700;
 
@@ -132,12 +139,11 @@ const leadBody = z.object({
     .string()
     .transform((value) => value.trim().toUpperCase())
     .pipe(z.enum(UFS)),
+  /** Obrigatoria: o Marketing Cloud exige Cidade. */
   city: z
     .string()
     .transform((value) => value.trim().replace(/\s+/g, ' '))
-    .pipe(z.string().max(100))
-    .optional()
-    .default(''),
+    .pipe(z.string().min(2, 'city obrigatoria').max(100)),
   kitQuantity: z.coerce.number().int().min(1).max(100_000),
   isCompany: z.boolean(),
   /** true = ja comprou em anos anteriores; false = primeira vez. */
@@ -165,6 +171,39 @@ const leadBody = z.object({
  * Resposta 201:
  *   { "success": true, "sfmcSent": true, "id": "ba3d7f27-..." }
  */
+type VendasKitLead = z.infer<typeof leadBody>;
+
+/**
+ * `Data` do evento, no formato do documento da Seara (secao 4).
+ * - Finalidade: EMPRESA | CONSUMO_PROPRIO (de isCompany).
+ * - FaixaQuantidade: 1_99 | 100_MAIS; QuantidadeExata so na faixa 1_99.
+ * - Kits: nome do produto do catalogo escolhido no select.
+ * - AnosCompra e CodIBGE nao sao coletados pelo formulario: nao vao.
+ */
+function buildSfmcData(
+  lead: VendasKitLead,
+  createdDate: string,
+): Record<string, string | number | boolean> {
+  const exact = lead.kitQuantity <= EXACT_QUANTITY_MAX;
+
+  return {
+    EmailAddress: lead.email,
+    PersonName: lead.name.slice(0, 150),
+    FormattedE164PhoneNumber: lead.phone,
+    Cidade: lead.city,
+    UF: lead.state,
+    ComprouAnosAnteriores: lead.purchasedBefore,
+    Finalidade: lead.isCompany ? 'EMPRESA' : 'CONSUMO_PROPRIO',
+    FaixaQuantidade: exact ? '1_99' : '100_MAIS',
+    ...(exact ? { QuantidadeExata: lead.kitQuantity } : {}),
+    Kits: lead.kitInterest,
+    CreatedDate: createdDate,
+    Aceite_Politica: lead.acceptPolicy,
+    Aceite_Comunicacoes: lead.acceptCommunications,
+    Optin_Uso_Imagem: lead.optin,
+  };
+}
+
 export const registerVendasKitLead = asyncHandler(async (req, res) => {
   const lead = leadBody.parse(req.body);
   const birthDate = lead.birthDate as string; // garantido pelo refine
@@ -176,32 +215,10 @@ export const registerVendasKitLead = asyncHandler(async (req, res) => {
   let sfmcLog: string | null = null;
 
   try {
-    if (EVENT_DEFINITION_KEY === '') {
-      throw new AppError(
-        503,
-        'SFMC_EVENT_NOT_CONFIGURED',
-        'EventDefinitionKey da Vendas Kit nao definida',
-      );
-    }
-
     await sendSfmcEvent({
       ContactKey: lead.email,
       EventDefinitionKey: EVENT_DEFINITION_KEY,
-      Data: {
-        EmailAddress: lead.email,
-        PersonName: lead.name,
-        FormattedE164PhoneNumber: lead.phone,
-        BirthDate: birthDate,
-        CreatedDate: createdDate,
-        Aceite_Politica: lead.acceptPolicy,
-        Aceite_Comunicacoes: lead.acceptCommunications,
-        Optin_Uso_Imagem: lead.optin,
-        Optin_Email: lead.optin,
-        Optin_Phone: lead.optin,
-        // TODO: campos extras da Vendas Kit (CPF, kit, UF, cidade, empresa,
-        // quantidade, ja comprou) so entram aqui quando a Seara confirmar os
-        // nomes na Data Extension — campo inexistente faz o evento falhar.
-      },
+      Data: buildSfmcData(lead, createdDate),
     });
     sfmcSent = true;
   } catch (error) {
@@ -230,7 +247,7 @@ export const registerVendasKitLead = asyncHandler(async (req, res) => {
       cpf: lead.cpf,
       kitInterest: lead.kitInterest,
       state: lead.state,
-      ...(lead.city !== '' ? { city: lead.city } : {}),
+      city: lead.city,
       kitQuantity: lead.kitQuantity,
       isCompany: lead.isCompany,
       purchasedBefore: lead.purchasedBefore,
@@ -250,7 +267,7 @@ export const registerVendasKitLead = asyncHandler(async (req, res) => {
   if (!sfmcSent && !saved) {
     throw new AppError(
       502,
-      'EBOOK_LEAD_NOT_REGISTERED',
+      'VENDAS_KIT_LEAD_NOT_REGISTERED',
       'Nao foi possivel registrar o lead no Marketing Cloud nem no Master Data',
     );
   }
