@@ -9,6 +9,7 @@ import {
 } from './customData.js';
 import { registerEbookNatalLead } from './ebookNatal.js';
 import { registerVendasKitLead } from './vendasKit.js';
+import { getPost, listPosts } from './posts.js';
 import { getEmployee } from './employee.js';
 import { getDataInMasterData, postDataMD, updateDataMD } from './genericMasterData.js';
 import {
@@ -207,6 +208,20 @@ export const CHECKOUT_ROUTES: readonly CheckoutRoute[] = [
     handler: registerVendasKitLead,
     auth: 'public',
     summary: 'Lead da LP Vendas Kit: evento no Marketing Cloud + documento na entidade VK.',
+  },
+  {
+    path: '/middleware/checkout/posts',
+    methods: ['GET'],
+    handler: listPosts,
+    auth: 'public',
+    summary: 'Posts do blog (entidade CY), mais recentes primeiro; filtro opcional por categoria. Cache de 5 min.',
+  },
+  {
+    path: '/middleware/checkout/posts/:slug',
+    methods: ['GET'],
+    handler: getPost,
+    auth: 'public',
+    summary: 'Um post do blog pelo slug (CY) com o JSON-LD estatico dele (CV). Cache de 5 min.',
   },
   {
     path: '/middleware/checkout/getDataSintegraRF/:cnpj',
